@@ -1,0 +1,291 @@
+trigger:
+  branches:
+    include:
+      - main
+      - feature/dev_ver1
+
+variables:
+  pythonVersions: '3.10 3.11 3.12'
+
+stages:
+
+  # ============================================================
+  # 1. Build wheels
+  # ============================================================
+  - stage: Build
+    displayName: 'Build async-data-layer wheels'
+    jobs:
+
+      # ----------------------------------------------------------
+      # Windows
+      # ----------------------------------------------------------
+      - job: BuildWindows
+        displayName: 'Build Windows wheels'
+        pool:
+          vmImage: 'windows-latest'
+        strategy:
+          matrix:
+            Python310:
+              pythonVersion: '3.10'
+            Python311:
+              pythonVersion: '3.11'
+            Python312:
+              pythonVersion: '3.12'
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '$(pythonVersion)'
+            displayName: 'Use Python $(pythonVersion)'
+
+          - script: |
+              python -m pip install --upgrade pip
+              python -m pip install uv "setuptools>=70.1" wheel Cython
+            displayName: 'Install build dependencies'
+
+          - script: |
+              uv run --no-project --with "setuptools>=70.1" --with wheel --with Cython python build_wheel.py ^
+                --target async-data-layer ^
+                --mode binary ^
+                --python-versions $(pythonVersion) ^
+                --clean-dist-before
+            displayName: 'Build Windows binary wheel'
+
+          - publish: dist/async-data-layer/binary
+            artifact: async-data-layer-windows-py$(pythonVersion)
+            displayName: 'Publish Windows wheel artifact'
+
+      - job: BuildLinux
+        displayName: 'Build Linux wheels'
+        pool:
+          vmImage: 'ubuntu-latest'
+        strategy:
+          matrix:
+            Python310:
+              pythonVersion: '3.10'
+            Python311:
+              pythonVersion: '3.11'
+            Python312:
+              pythonVersion: '3.12'
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '$(pythonVersion)'
+            displayName: 'Use Python $(pythonVersion)'
+
+          - script: |
+              python -m pip install --upgrade pip
+              python -m pip install uv "setuptools>=70.1" wheel Cython
+            displayName: 'Install build dependencies'
+
+          - script: |
+              uv run --no-project --with "setuptools>=70.1" --with wheel --with Cython python build_wheel.py \
+                --target async-data-layer \
+                --mode binary \
+                --python-versions $(pythonVersion) \
+                --clean-dist-before
+            displayName: 'Build Linux binary wheel'
+
+          - publish: dist/async-data-layer/binary
+            artifact: async-data-layer-linux-py$(pythonVersion)
+            displayName: 'Publish Linux wheel artifact'
+
+  # ============================================================
+  # 2. Generate API reference from .pyi
+  # ============================================================
+  - stage: GenerateApiReference
+    displayName: 'Generate async-data-layer API reference'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - job: ExtractTypeStubs
+        displayName: 'Extract type stubs and generate API index'
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - download: current
+            artifact: async-data-layer-linux-py3.10
+            displayName: 'Download Linux Python 3.10 wheel'
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.10'
+            displayName: 'Use Python 3.10'
+
+          - bash: |
+              set -euo pipefail
+              export PIPELINE_WORKSPACE="$(Pipeline.Workspace)"
+              export ARTIFACT_STAGING_DIRECTORY="$(Build.ArtifactStagingDirectory)"
+
+              python - <<'PY'
+              import ast
+              import os
+              import re
+              import zipfile
+              from pathlib import Path, PurePosixPath
+
+              workspace = Path(os.environ["PIPELINE_WORKSPACE"])
+              output = Path(os.environ["ARTIFACT_STAGING_DIRECTORY"]) / "async-data-layer-api"
+              pyi_output = output / "pyi"
+              wheel_root = workspace / "async-data-layer-linux-py3.10"
+              wheels = sorted(wheel_root.rglob("async_data_layer-*-cp310-*.whl"))
+
+              if not wheels:
+                  raise RuntimeError(f"Linux CPython 3.10 wheel not found under {wheel_root}")
+
+              wheel_path = wheels[0]
+              match = re.match(r"async_data_layer-([^-]+)-", wheel_path.name)
+              if match is None:
+                  raise RuntimeError(f"Could not determine package version from {wheel_path.name}")
+              version = match.group(1)
+
+              output.mkdir(parents=True, exist_ok=True)
+              pyi_output.mkdir(parents=True, exist_ok=True)
+              extracted = []
+              has_py_typed = False
+
+              with zipfile.ZipFile(wheel_path) as wheel:
+                  for name in sorted(wheel.namelist()):
+                      if name == "async_data_layer/py.typed":
+                          has_py_typed = True
+                      if not name.endswith(".pyi"):
+                          continue
+                      member = PurePosixPath(name)
+                      if member.is_absolute() or ".." in member.parts:
+                          raise RuntimeError(f"Unsafe wheel path: {name}")
+                      if not member.parts or member.parts[0] != "async_data_layer":
+                          continue
+
+                      relative_path = Path(*member.parts[1:])
+                      destination = pyi_output / relative_path
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+                      destination.write_bytes(wheel.read(name))
+                      extracted.append(destination)
+
+              if not has_py_typed:
+                  raise RuntimeError("The wheel does not contain async_data_layer/py.typed")
+              if not extracted:
+                  raise RuntimeError("No .pyi files were found in the wheel.")
+
+              (output / "VERSION.txt").write_text(version + "\n", encoding="utf-8")
+
+              lines = [
+                  "# async-data-layer API Reference",
+                  "",
+                  f"Version: `{version}`",
+                  "",
+                  "> Generated automatically from public `.pyi` type stubs.",
+                  "",
+              ]
+
+              def public_members(body):
+                  return [
+                      node for node in body
+                      if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                      and not node.name.startswith("_")
+                  ]
+
+              for stub_path in sorted(pyi_output.rglob("*.pyi")):
+                  relative_path = stub_path.relative_to(pyi_output)
+                  parts = list(relative_path.with_suffix("").parts)
+                  if parts[-1] == "__init__":
+                      parts.pop()
+                  module = ".".join(["async_data_layer", *parts])
+                  lines.extend([f"## `{module}`", "", f"Source: `pyi/{relative_path.as_posix()}`", ""])
+
+                  tree = ast.parse(stub_path.read_text(encoding="utf-8"))
+                  for node in public_members(tree.body):
+                      if isinstance(node, ast.ClassDef):
+                          bases = f"({', '.join(ast.unparse(base) for base in node.bases)})" if node.bases else ""
+                          lines.extend([f"### Class `{node.name}`", "", "```python", f"class {node.name}{bases}:", "```", ""])
+                          methods = [
+                              child for child in node.body
+                              if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                              and (not child.name.startswith("_") or child.name == "__init__")
+                          ]
+                          for method in methods:
+                              lines.extend(["```python", ast.unparse(method), "```", ""])
+                      else:
+                          lines.extend([f"### Function `{node.name}`", "", "```python", ast.unparse(node), "```", ""])
+
+              (output / "API_INDEX.md").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+              print(f"Extracted {len(extracted)} .pyi files from {wheel_path.name}")
+              print("Generated API_INDEX.md")
+              PY
+            displayName: 'Extract .pyi files and generate API_INDEX.md'
+
+          - bash: |
+              set -euo pipefail
+              OUTPUT="$(Build.ArtifactStagingDirectory)/async-data-layer-api"
+              find "$OUTPUT" -type f -print
+
+              INVALID_FILES="$(
+                find "$OUTPUT" -type f \
+                  ! -name '*.pyi' \
+                  ! -name '*.md' \
+                  ! -name '*.txt'
+              )"
+              if [ -n "$INVALID_FILES" ]; then
+                echo "Unexpected files detected:"
+                echo "$INVALID_FILES"
+                exit 1
+              fi
+
+              IMPLEMENTATION_FILES="$(
+                find "$OUTPUT" -type f \( \
+                  -name '*.py' -o -name '*.pyc' -o -name '*.pyd' \
+                  -o -name '*.so' -o -name '*.dll' -o -name '*.whl' \
+                \)
+              )"
+              if [ -n "$IMPLEMENTATION_FILES" ]; then
+                echo "Implementation files detected:"
+                echo "$IMPLEMENTATION_FILES"
+                exit 1
+              fi
+            displayName: 'Verify API reference contents'
+
+          - publish: '$(Build.ArtifactStagingDirectory)/async-data-layer-api'
+            artifact: async-data-layer-api-reference
+            displayName: 'Publish API reference artifact'
+
+  # ============================================================
+  # 3. Publish API reference to Azure Artifacts
+  # ============================================================
+  - stage: PublishApiReference
+    displayName: 'Publish async-data-layer API reference'
+    dependsOn:
+      - Build
+      - GenerateApiReference
+    condition: succeeded()
+    jobs:
+      - job: PublishApiReferencePackage
+        displayName: 'Publish API reference package'
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - download: current
+            artifact: async-data-layer-api-reference
+            displayName: 'Download API reference'
+
+          - bash: |
+              set -euo pipefail
+              VERSION="$(cat "$(Pipeline.Workspace)/async-data-layer-api-reference/VERSION.txt")"
+              if [ -z "$VERSION" ]; then
+                echo "VERSION.txt is empty."
+                exit 1
+              fi
+              echo "##vso[task.setvariable variable=AsyncDataLayerVersion]$VERSION"
+            displayName: 'Read package version'
+
+          - task: UniversalPackages@0
+            displayName: 'Publish async-data-layer-api-reference'
+            inputs:
+              command: 'publish'
+              publishDirectory: '$(Pipeline.Workspace)/async-data-layer-api-reference'
+              feedsToUsePublish: 'internal'
+              vstsFeedPublish: 'AGRI_SYSTEM/agkaia-shared-api-reference'
+              vstsFeedPackagePublish: 'async-data-layer-api-reference'
+              versionOption: 'custom'
+              versionPublish: '$(AsyncDataLayerVersion)'
+              packagePublishDescription: >
+                Public async-data-layer API reference generated
+                automatically from .pyi type stubs.
