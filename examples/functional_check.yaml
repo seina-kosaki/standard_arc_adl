@@ -1,0 +1,23 @@
+directories:
+  base_dir: "./examples/functional_check_output"
+  hierarchy:
+    - layer_name: "batch"
+      naming: "auto"
+      tasks: ["images", "records"]
+    - layer_name: "sample"
+      naming: "auto"
+      parent: "batch"
+      tasks: ["nested"]
+    - layer_name: "flat_csv"
+      naming: "flat"
+    - layer_name: "custom_assets"
+      naming: "custom"
+
+csv_schemas:
+  inspection:
+    columns:
+      day: {type: "str", default: "TODAY_FACTORY"}
+      log_name: {type: "str", default: ""}
+      operator: {type: "str", default: ""}
+      item_count: {type: "int", default: 0}
+      weight: {type: "float", default: 0.0}

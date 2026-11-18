@@ -1,0 +1,32 @@
+[project]
+name = "async-data-layer"
+version = "0.1.0"
+description = "YAMLを設定するだけで、階層的なディレクトリ保存とスキーマ付きCSV/画像等の非同期保存が行えるフレームワーク"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PyYAML>=6.0",
+    "Pillow",
+    "pandas",
+    "open3d",
+    "opencv-python",
+]
+
+
+[project.scripts]
+async-data-layer-stubgen = "async_data_layer.stubgen:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.3.1",
+    "numpy<2",
+    "pytest>=9.1.1",
+    "ruff>=0.16.6",
+]

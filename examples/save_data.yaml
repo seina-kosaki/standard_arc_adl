@@ -1,0 +1,64 @@
+directories:
+  base_dir: "./logs"
+  hierarchy:
+    - layer_name: "section"
+      naming: "auto"
+      tasks: ["recognize_container", "pick", "inspect"]
+    - layer_name: "pack"
+      naming: "auto"
+      parent: "section"
+      tasks: ["pack", "pack_eval"]
+
+    - layer_name: "csv_file"
+      naming: "flat"
+    - layer_name: "image_file"
+      naming: "custom"
+    - layer_name: "whole"
+      naming: "flat"
+
+csv_schemas:
+  packing_log:
+    columns:
+      day: { type: "str", default: "TODAY_FACTORY" }
+      log_name: { type: "str", default: "" }
+      packing_num: { type: "str", default: "" }
+      berry_num: { type: "int", default: 0 }
+      pack_weight: { type: "float", default: 0.0 }
+
+  container_log:
+    columns:
+      day: { type: "str", default: "TODAY_FACTORY" }
+      log_name: { type: "str", default: "" }
+      producer_name: { type: "str", default: "" }
+      container_id: { type: "str", default: "" }
+      init_count: { type: "int", default: 0 }
+
+  test_log:
+    columns:
+      day: { type: "str", default: "TODAY_FACTORY" }
+      producer_name: { type: "str", default: "" }
+      A: { type: "int", default: 0 }
+      B: { type: "int", default: 0 }
+      C: { type: "int", default: 0 }
+      D: { type: "int", default: 0 }
+      E: { type: "int", default: 0 }
+
+  image_8class:
+    columns:
+      day: { type: "str", default: "TODAY_FACTORY" }
+      producer_name: { type: "str", default: "" }
+      A: { type: "int", default: 0 }
+      B: { type: "int", default: 0 }
+      C: { type: "int", default: 0 }
+      D: { type: "int", default: 0 }
+      E: { type: "int", default: 0 }
+
+  group_8class:
+    columns:
+      day: { type: "str", default: "TODAY_FACTORY" }
+      producer_name: { type: "str", default: "" }
+      A: { type: "int", default: 0 }
+      B: { type: "int", default: 0 }
+      C: { type: "int", default: 0 }
+      D: { type: "int", default: 0 }
+      E: { type: "int", default: 0 }
