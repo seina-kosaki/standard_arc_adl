@@ -1,0 +1,15 @@
+[project]
+name = "async_data_layer-test-env"
+version = "0.1.0"
+description = "agkaia async_data_layer libraries test environment"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "async-data-layer[cv]",
+    "numpy<2",
+]
+
+[tool.uv.sources]
+async_data_layer = { path = "../../dist/async-data-layer/binary/async_data_layer-0.1.0-cp310-cp310-win_amd64.whl" }
+
+[dependency-groups]
+dev = ["ruff", "mypy", "pytest"]

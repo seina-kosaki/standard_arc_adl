@@ -25,7 +25,6 @@ MANIFEST
 # 各マイクロサービス (src/env_*/.venv) も対象になります
 .venv/
 env/
-venv/
 ENV/
 # uv.lock はバージョン固定のため通常はコミットしますが、不要ならコメントアウトを外してください
 # uv.lock
@@ -149,3 +148,7 @@ secrets.json
 
 *.npy
 *.npz
+
+!venv/build_env/pyproject.toml
+!venv/data_mgr_env/pyproject.toml
+!venv/test_env/pyproject.toml
