@@ -100,7 +100,7 @@ ASYNC_DATA_LAYER_DIST_ROOT = Path("async_data_layer")
 BUILD_PROFILES: dict[str, BuildProfile] = {
     "async-data-layer": BuildProfile(
         lib_name="async-data-layer",
-        version="0.1.0",
+        version="0.1.1",
         source_root=ASYNC_DATA_LAYER_SOURCE_ROOT,
         dist_root=ASYNC_DATA_LAYER_DIST_ROOT,
         package_name=ASYNC_DATA_LAYER_PACKAGE,
