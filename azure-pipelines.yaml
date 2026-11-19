@@ -2,7 +2,7 @@ trigger:
   branches:
     include:
       - main
-      - feature/dev_ver1
+      - feature/dev1
 
 variables:
   pythonVersions: '3.10 3.11 3.12'
@@ -57,7 +57,7 @@ stages:
       - job: BuildLinux
         displayName: 'Build Linux wheels'
         pool:
-          vmImage: 'ubuntu-latest'
+          vmImage: 'ubuntu-24.04'
         strategy:
           matrix:
             Python310:
@@ -100,7 +100,7 @@ stages:
       - job: ExtractTypeStubs
         displayName: 'Extract type stubs and generate API index'
         pool:
-          vmImage: 'ubuntu-latest'
+          vmImage: 'ubuntu-24.04'
         steps:
           - download: current
             artifact: async-data-layer-linux-py3.10
@@ -260,7 +260,7 @@ stages:
       - job: PublishApiReferencePackage
         displayName: 'Publish API reference package'
         pool:
-          vmImage: 'ubuntu-latest'
+          vmImage: 'ubuntu-24.04'
         steps:
           - download: current
             artifact: async-data-layer-api-reference
@@ -289,3 +289,73 @@ stages:
               packagePublishDescription: >
                 Public async-data-layer API reference generated
                 automatically from .pyi type stubs.
+
+  # ============================================================
+  # 4. Publish wheels to Azure Artifacts
+  # ============================================================
+  - stage: PublishWheels
+    displayName: 'Publish async-data-layer wheels'
+    dependsOn:
+      - Build
+      - GenerateApiReference
+    condition: succeeded()
+    jobs:
+      - job: PublishWheelPackages
+        displayName: 'Publish wheels to agkaia-shared-packages'
+        pool:
+          vmImage: 'windows-latest'
+        steps:
+          - download: current
+            artifact: async-data-layer-windows-py3.10
+          - download: current
+            artifact: async-data-layer-windows-py3.11
+          - download: current
+            artifact: async-data-layer-windows-py3.12
+          - download: current
+            artifact: async-data-layer-linux-py3.10
+          - download: current
+            artifact: async-data-layer-linux-py3.11
+          - download: current
+            artifact: async-data-layer-linux-py3.12
+
+          - task: TwineAuthenticate@1
+            inputs:
+              artifactFeed: 'AGRI_SYSTEM/agkaia-shared-packages'
+            displayName: 'Authenticate Azure Artifacts'
+
+          - script: |
+              python -m pip install --upgrade pip
+              python -m pip install twine
+            displayName: 'Install twine'
+
+          - script: |
+              python -m twine upload ^
+                -r agkaia-shared-packages ^
+                --config-file "$(PYPIRC_PATH)" ^
+                "$(Pipeline.Workspace)\async-data-layer-windows-py3.10\*.whl"
+
+              python -m twine upload ^
+                -r agkaia-shared-packages ^
+                --config-file "$(PYPIRC_PATH)" ^
+                "$(Pipeline.Workspace)\async-data-layer-windows-py3.11\*.whl"
+
+              python -m twine upload ^
+                -r agkaia-shared-packages ^
+                --config-file "$(PYPIRC_PATH)" ^
+                "$(Pipeline.Workspace)\async-data-layer-windows-py3.12\*.whl"
+
+              python -m twine upload ^
+                -r agkaia-shared-packages ^
+                --config-file "$(PYPIRC_PATH)" ^
+                "$(Pipeline.Workspace)\async-data-layer-linux-py3.10\*.whl"
+
+              python -m twine upload ^
+                -r agkaia-shared-packages ^
+                --config-file "$(PYPIRC_PATH)" ^
+                "$(Pipeline.Workspace)\async-data-layer-linux-py3.11\*.whl"
+
+              python -m twine upload ^
+                -r agkaia-shared-packages ^
+                --config-file "$(PYPIRC_PATH)" ^
+                "$(Pipeline.Workspace)\async-data-layer-linux-py3.12\*.whl"
+            displayName: 'Publish wheels'
