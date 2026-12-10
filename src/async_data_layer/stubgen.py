@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import argparse
+import keyword
 import pathlib
 
 import yaml
@@ -43,10 +44,15 @@ def generate_stub(yaml_path: str | pathlib.Path) -> str:
     with open(yaml_path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
     schemas = raw.get("csv_schemas", {})
-    return generate_stub_from_schemas(schemas, source_hint=pathlib.Path(yaml_path).name)
+    return generate_stub_from_schemas(
+        schemas, source_hint=pathlib.Path(yaml_path).name,
+        sqlite_schemas=raw.get("sqlite_schemas", {}),
+    )
 
 
-def generate_stub_from_schemas(schemas: dict, source_hint: str = "save_data.yaml") -> str:
+def generate_stub_from_schemas(
+    schemas: dict, source_hint: str = "save_data.yaml", sqlite_schemas: dict | None = None,
+) -> str:
     """csv_schemas の生データ(dict)から、直接スタブ文字列を生成する。
 
     DataLayer が既に読み込み済みの SchemaConfig.raw_schemas() から、
@@ -94,6 +100,32 @@ def generate_stub_from_schemas(schemas: dict, source_hint: str = "save_data.yaml
         lines.append(f"    {schema_name}: type[{class_name}]")
     if not class_names:
         lines.append("    pass")
+
+    if sqlite_schemas:
+        lines.extend(["", "", "from typing import Any", ""])
+        sqlite_classes = {}
+        type_names = {
+            "integer": "int", "real": "float", "text": "str", "blob": "bytes", "json": "dict | list",
+        }
+        for index, (schema_name, schema_info) in enumerate(sqlite_schemas.items()):
+            class_name = f"SQLiteModel{index}"
+            sqlite_classes[schema_name] = class_name
+            lines.append(f"class {class_name}:")
+            fields = [
+                (name, meta) for name, meta in schema_info["columns"].items()
+                if name.isidentifier() and not keyword.iskeyword(name)
+            ]
+            for name, meta in fields:
+                nullable = " | None" if meta.get("nullable", False) else ""
+                lines.append(f"    {name}: {type_names[meta['type']]}{nullable}")
+            lines.append("    def __init__(self, **values: Any) -> None: ...")
+            lines.append("")
+        lines.append("class SQLiteModels:")
+        for schema_name, class_name in sqlite_classes.items():
+            if schema_name.isidentifier() and not keyword.iskeyword(schema_name):
+                lines.append(f"    {schema_name}: type[{class_name}]")
+        if not any(name.isidentifier() and not keyword.iskeyword(name) for name in sqlite_classes):
+            lines.append("    pass")
 
     return "\n".join(lines) + "\n"
 

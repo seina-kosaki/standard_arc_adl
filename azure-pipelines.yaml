@@ -57,7 +57,7 @@ stages:
       - job: BuildLinux
         displayName: 'Build Linux wheels'
         pool:
-          vmImage: 'ubuntu-24.04'
+          vmImage: 'ubuntu-22.04'
         strategy:
           matrix:
             Python310:
@@ -100,7 +100,7 @@ stages:
       - job: ExtractTypeStubs
         displayName: 'Extract type stubs and generate API index'
         pool:
-          vmImage: 'ubuntu-24.04'
+          vmImage: 'ubuntu-22.04'
         steps:
           - download: current
             artifact: async-data-layer-linux-py3.10
@@ -260,7 +260,7 @@ stages:
       - job: PublishApiReferencePackage
         displayName: 'Publish API reference package'
         pool:
-          vmImage: 'ubuntu-24.04'
+          vmImage: 'ubuntu-22.04'
         steps:
           - download: current
             artifact: async-data-layer-api-reference

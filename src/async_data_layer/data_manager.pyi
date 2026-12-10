@@ -12,6 +12,7 @@ from .strategies import SaveStrategy
 
 class DataLayer:
     models: ModelNamespace
+    sqlite_models: ModelNamespace
 
     def __init__(
         self,
@@ -44,6 +45,19 @@ class DataLayer:
         base_path: pathlib.Path | None = None,
         layer_name: str | None = None,
         file_name: str | None = None,
+    ) -> SaveHandle: ...
+    def save_async_sqlite(
+        self,
+        schema_key: str,
+        row: dict[str, Any],
+        base_path: pathlib.Path | None = None,
+        layer_name: str | None = None,
+    ) -> SaveHandle: ...
+    def save_async_sqlite_model(
+        self,
+        model: Any,
+        base_path: pathlib.Path | None = None,
+        layer_name: str | None = None,
     ) -> SaveHandle: ...
     def save_async_model(
         self,

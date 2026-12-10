@@ -60,9 +60,11 @@ class DataLayer:
         self._cfg = config
         self._dir_cfg = config.directory
         self._schema_cfg = config.schema
+        self._sqlite_schema_cfg = config.sqlite_schema
 
         # スキーマ由来の動的モデルへ dl.models.<schema_key> でアクセスできるようにする
         self.models = ModelNamespace(self._schema_cfg)
+        self.sqlite_models = ModelNamespace(self._sqlite_schema_cfg)
 
         # stub_path が指定されていれば、構築のたびにIDE補完用スタブを自動生成/更新する。
         # あくまで型チェッカー/IDE向けの補助ファイルであり、実行時の挙動には一切関与しない。
@@ -239,6 +241,39 @@ class DataLayer:
         )
         return self.save_async_csv(schema_key, row, base_path, layer_name, file_name)
 
+    def save_async_sqlite(
+        self,
+        schema_key: str,
+        row: dict[str, Any],
+        base_path: pathlib.Path | None = None,
+        layer_name: str | None = None,
+    ) -> SaveHandle:
+        schema = self._sqlite_schema_cfg.schema(schema_key)
+        data = self._sqlite_schema_cfg.prepare(schema_key, row)
+
+        def resolve_path():
+            if base_path is not None:
+                base = pathlib.Path(base_path)
+            elif layer_name is not None:
+                base = self._layer_paths.get(layer_name) or self.init_group(layer_name)
+                if self._dir_cfg.naming_of(layer_name) not in ("flat", "custom"):
+                    raise ValueError("layer_name にはflatまたはcustomレイヤーを指定してください。")
+            else:
+                base = self._first_auto_layer_path()
+            return base / schema["database"]
+
+        return self._async_queue.enqueue_with_path(resolve_path, data)
+
+    def save_async_sqlite_model(
+        self,
+        model: Any,
+        base_path: pathlib.Path | None = None,
+        layer_name: str | None = None,
+    ) -> SaveHandle:
+        schema_key = self._sqlite_schema_cfg.schema_key_for_model(model)
+        row = dict(object.__getattribute__(model, "_sqlite_values"))
+        return self.save_async_sqlite(schema_key, row, base_path, layer_name)
+
     def save_async_model(
         self,
         model: BaseLogModel,
@@ -325,7 +360,10 @@ class DataLayer:
         try:
             from .stubgen import generate_stub_from_schemas
 
-            content = generate_stub_from_schemas(self._schema_cfg.raw_schemas())
+            content = generate_stub_from_schemas(
+                self._schema_cfg.raw_schemas(),
+                sqlite_schemas=self._sqlite_schema_cfg._schemas,
+            )
             out_path = pathlib.Path(stub_path)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(content, encoding="utf-8")

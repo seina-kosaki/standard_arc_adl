@@ -1,6 +1,14 @@
 # async-data-layer
 
-`async-data-layer` は、YAMLで保存先のディレクトリ階層とCSVスキーマを定義し、Pythonからデータを非同期保存するパッケージです。保存先の作成、連番付きファイル名の決定、スキーマに基づくCSV出力をまとめて扱えます。
+`async-data-layer` は、YAMLで保存先のディレクトリ階層とスキーマを定義し、Pythonからデータを非同期保存するパッケージです。保存先の作成、連番付きファイル名の決定、スキーマに基づくCSV出力をまとめて扱えます。
+
+SQLiteへの非同期INSERTにも対応しています。
+CSVとは独立したYAML設定を使い、Python標準の`sqlite3`で保存するため依存追加は不要です。
+HTTPサーバー・フロントエンドは不要で、AI開発は対象外です。
+
+- [全体仕様・SQLite追加仕様と受け入れ条件](./docs/data-layer-spec.md)
+- [公開API・外部プロジェクトとの契約](./docs/contracts/data-layer-api.md)
+- [動的な利用側定義とデータ辞書](./docs/database/data-dictionary.md)
 
 - Python 3.10 以上
 - 必須依存関係: PyYAML
@@ -114,6 +122,69 @@ csv_schemas:
 `day` と `log_name` は全モデルに共通する項目です。スキーマに含めるとCSV列に出力されますが、モデル側では共通定義が使われます。`day` の既定値は当日、`log_name` の既定値は空文字列です。
 
 YAMLに定義された各スキーマは `dl.models.<schema_key>` から動的生成されたモデルクラスとして利用できます。モデルの生成にコード生成コマンドは不要です。
+
+### `sqlite_schemas`
+
+CSVスキーマをSQLへ変換するものではなく、独立した最上位キー`sqlite_schemas`を使います。
+各`schema_key`に`database`（パスを含まない必須のファイル名）、`table`（必須）、`columns`を定義します。
+具体的な設定例、列型と制約は[SQLite保存契約](./docs/data-layer-spec.md#sqlite保存契約)を参照してください。
+DB名・テーブル・カラムは利用側YAMLが契約となり、パッケージに固定テーブルはありません。
+
+追加するAPIは次の2つです。既存のCSV API・設定・挙動は変更しません。
+
+| API | 用途 |
+| --- | --- |
+| `save_async_sqlite(schema_key, row, base_path=None, layer_name=None)` | 辞書を対応するSQLiteテーブルへ1行INSERT |
+| `save_async_sqlite_model(model, base_path=None, layer_name=None)` | `dl.sqlite_models.<schema_key>`のモデルからスキーマを判定してINSERT |
+
+保存先は`base_path`、`layer_name`、最初のautoレイヤーの順で選び、その中の`database`へ保存します。
+`stub_path`指定時はSQLiteモデルのIDEスタブも生成します。
+要求登録時の入力不正は即時例外、非同期DB保存失敗は`SaveResult.error`で通知します。
+`SaveResult.path`はDBファイルで、成功はcommit後です。その時点で別接続・外部プロジェクトから読み取れます。
+各要求は`SaveHandle`を返し、`shutdown()`で全保存の完了を待ちます。
+複数テーブルへの要求は順次処理しますが結果は独立しており、片方だけ成功しうるため一括保存ではありません。
+検索・更新・削除やbatch/atomic APIは今回対象外です。
+
+SQLiteの動作確認は、リポジトリ直下で次を実行してください。
+辞書と動的モデルによる保存、および保存後の別接続からの読み取りを確認します。
+設定は[`examples/sqlite_check.yaml`](./examples/sqlite_check.yaml)、
+コードは[`examples/sqlite_check.py`](./examples/sqlite_check.py)です。
+実行するたびにセッション用DBを新規作成し、共有DBにはデータを追加します。
+
+```powershell
+uv run --python 3.10 --no-project --with pyyaml python examples\sqlite_check.py
+```
+
+次の例では、`directories`と同じYAMLにSQLiteスキーマを追加します。
+
+```yaml
+sqlite_schemas:
+  result:
+    database: "vision.db"
+    table: "推論結果"
+    columns:
+      id: {type: integer, primary_key: true, autoincrement: true}
+      work_time: {type: text, auto_datetime: true}
+      product: {type: text}
+      inference: {type: json, nullable: true}
+```
+
+```python
+from async_data_layer import DataLayer
+
+dl = DataLayer("save_data.yaml")
+try:
+    model = dl.sqlite_models.result(
+        product="strawberry",
+        inference={"score": 0.97, "bbox": [120, 45, 260, 210]},
+    )
+    result = dl.save_async_sqlite_model(model).wait(timeout=5)
+    if not result.succeeded:
+        raise RuntimeError("SQLite保存に失敗しました") from result.error
+    print(f"保存先: {result.path}")
+finally:
+    dl.shutdown()
+```
 
 ## 基本的な使い方
 

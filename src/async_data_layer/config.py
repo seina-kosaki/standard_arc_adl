@@ -26,6 +26,7 @@ from typing import Any, ClassVar
 import yaml
 
 from .base_model import BaseLogModel
+from .sqlite_storage import SQLiteSchemaConfig
 
 _TYPE_MAP: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 
@@ -196,6 +197,7 @@ class DataManagerConfig:
             raw = yaml.safe_load(f)
         self.directory = DirectoryConfig(raw["directories"])
         self.schema = SchemaConfig(raw.get("csv_schemas", {}))
+        self.sqlite_schema = SQLiteSchemaConfig(raw.get("sqlite_schemas", {}))
 
     @classmethod
     def from_dict(cls, data: dict) -> DataManagerConfig:
@@ -203,4 +205,5 @@ class DataManagerConfig:
         obj = object.__new__(cls)
         obj.directory = DirectoryConfig(data["directories"])
         obj.schema = SchemaConfig(data.get("csv_schemas", {}))
+        obj.sqlite_schema = SQLiteSchemaConfig(data.get("sqlite_schemas", {}))
         return obj

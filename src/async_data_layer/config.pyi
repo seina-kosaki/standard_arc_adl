@@ -4,6 +4,7 @@ import pathlib
 from typing import Any, ClassVar
 
 from .base_model import BaseLogModel
+from .sqlite_storage import SQLiteSchemaConfig
 
 
 class DirectoryConfig:
@@ -29,12 +30,14 @@ class SchemaConfig:
 
 
 class ModelNamespace:
-    def __init__(self, schema_cfg: SchemaConfig) -> None: ...
+    def __init__(self, schema_cfg: SchemaConfig | SQLiteSchemaConfig) -> None: ...
+    def __getattr__(self, name: str) -> type[Any]: ...
 
 
 class DataManagerConfig:
     directory: DirectoryConfig
     schema: SchemaConfig
+    sqlite_schema: SQLiteSchemaConfig
 
     def __init__(self, yaml_path: str | pathlib.Path) -> None: ...
     @classmethod

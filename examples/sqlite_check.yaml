@@ -1,0 +1,31 @@
+directories:
+  # カレントディレクトリからの相対パス
+  base_dir: "./examples/sqlite_check_output"
+  hierarchy:
+    # 実行ごとに新しい連番ディレクトリを作る
+    - layer_name: "session"
+      naming: "auto"
+    # 当日の実行間で共有するディレクトリ
+    - layer_name: "shared"
+      naming: "flat"
+
+sqlite_schemas:
+  inference_result:
+    database: "vision.db"
+    table: "推論結果"
+    columns:
+      id: {type: integer, primary_key: true, autoincrement: true}
+      work_time: {type: text, auto_datetime: true}
+      product_name: {type: text}
+      count: {type: integer, default: 0}
+      image_path: {type: text, nullable: true}
+      inference: {type: json, nullable: true}
+
+  inference_summary:
+    # 同じ保存先を指定すると推論結果と同じDBに保存される
+    database: "vision.db"
+    table: "推論集計"
+    columns:
+      product_name: {type: text}
+      total_count: {type: integer}
+      probabilities: {type: json}

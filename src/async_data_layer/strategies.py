@@ -130,7 +130,10 @@ class DictCsvStrategy(SaveStrategy):
 
 def _build_default_dispatch() -> list[tuple[Callable[[Any], bool], SaveStrategy]]:
     """型判定関数と Strategy の対応リスト。新形式追加時はここに追記するだけでよい。"""
+    from .sqlite_storage import SQLiteSaveRequest, SQLiteStrategy
+
     return [
+        (lambda data: isinstance(data, SQLiteSaveRequest), SQLiteStrategy()),
         (is_schema_row, DictCsvStrategy()),
         (is_dataframe, DataFrameCsvStrategy()),
         (is_pil_image, PilImageStrategy()),

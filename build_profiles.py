@@ -100,7 +100,7 @@ ASYNC_DATA_LAYER_DIST_ROOT = Path("async_data_layer")
 BUILD_PROFILES: dict[str, BuildProfile] = {
     "async-data-layer": BuildProfile(
         lib_name="async-data-layer",
-        version="0.1.1",
+        version="0.2.0",
         source_root=ASYNC_DATA_LAYER_SOURCE_ROOT,
         dist_root=ASYNC_DATA_LAYER_DIST_ROOT,
         package_name=ASYNC_DATA_LAYER_PACKAGE,
@@ -111,6 +111,7 @@ BUILD_PROFILES: dict[str, BuildProfile] = {
             ModuleSpec(module_name="data_manager", source_file="data_manager.py"),
             ModuleSpec(module_name="log_context", source_file="log_context.py"),
             ModuleSpec(module_name="path_resolver", source_file="path_resolver.py"),
+            ModuleSpec(module_name="sqlite_storage", source_file="sqlite_storage.py"),
             ModuleSpec(
                 module_name="strategies",
                 source_file="strategies.py",

@@ -162,3 +162,6 @@ API reference の段階では `async-data-layer` の wheel から `.pyi` を取�
 4. 既存テストを実行する。
 
 binary wheel はビルドした Python / OS に合わせて確認します。pure wheel も、配布対象とする最小 Python バージョンを含めて確認してください。
+
+SQLiteの配布確認には、インストール済みwheelを読み込んで辞書・動的モデルの保存とDB読取りを確認する
+[`test/test_packaged_sqlite.py`](../test/test_packaged_sqlite.py)を使用できます。

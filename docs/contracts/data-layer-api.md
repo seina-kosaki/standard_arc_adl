@@ -2,13 +2,14 @@
 
 ## 提供側
 
-`async_data_layer`パッケージ。
+`async_data_layer`パッケージ（provider、PythonライブラリAPI）。
 
 提供側はYAML設定、動的モデル、ディレクトリ階層、保存Strategy、および非同期保存キューを提供する。
 
 ## 利用側
 
-Pythonアプリケーション、実機制御モジュール、チーム配布パッケージ。
+Pythonアプリケーション、実機制御モジュール、チーム配布パッケージ（consumer）。
+SQLiteを直接読む外部プロジェクトもconsumerに含む。
 
 利用側は保存データと保存先指定を渡し、保存要求の完了を必要時に確認する。
 
@@ -23,7 +24,9 @@ Pythonアプリケーション、実機制御モジュール、チーム配布�
 
 - 初期化済みの`DataLayer`
 - 設定階層に対応するディレクトリ
-- YAMLスキーマに対応する動的モデルを`dl.models.<schema_key>`で参照可能
+- CSVスキーマに対応する動的モデルを`dl.models.<schema_key>`で参照可能
+- SQLiteスキーマに対応する動的モデルを`dl.sqlite_models.<schema_key>`で参照可能
+- `stub_path`指定時はSQLiteモデルも含むIDEスタブ。Python属性名として書けない列はスタブに含めない
 
 保存完了可能時点は保存APIごとの結果を参照する。
 
@@ -130,6 +133,70 @@ YAMLから動的生成されたモデルを対応するスキーマへ保存す�
 保存可視性:
 
 対応するCSVへヘッダーまたは行の追記が完了した時点。
+
+### `save_async_sqlite(schema_key, row, base_path=None, layer_name=None)`
+
+用途:
+
+CSVとは独立した`sqlite_schemas`の定義に従い、SQLiteへ1行INSERTする。
+SQLは提供側が生成し、利用側はSQL文を渡さない。
+
+入力:
+
+| 項目 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `schema_key` | `str` | はい | `sqlite_schemas`のキー。実際のテーブル名とは別 |
+| `row` | `dict[str, Any]` | はい | 利用側YAMLで定義した列名と値 |
+| `base_path` | `pathlib.Path \| None` | いいえ | DB保存先ディレクトリ。最優先 |
+| `layer_name` | `str \| None` | いいえ | flat/customレイヤー名。`base_path`未指定時に使用 |
+
+出力・保存可視性:
+
+要求ごとの`SaveHandle`。`SaveResult.path`はDBファイルのパス。
+成功はcommit後であり、その時点で別接続・外部プロジェクトから読み取れる。
+保存先指定を省略すると最初のautoレイヤーを使う。
+DB名はYAMLの`database`、表名は`table`から決まり、未作成なら提供側が作成する。
+
+列型・省略値の扱い・日時自動設定は[SQLite保存契約](../data-layer-spec.md#sqlite保存契約)を参照する。
+列名はYAMLの列名のまま辞書のキーとして指定できる。モデル生成時も、
+Pythonのキーワード引数として直接書けない列名は`model(**{"列 名": 値})`形式で指定できる。
+主キー列は`nullable: false`のみ許可する。
+
+### `save_async_sqlite_model(model, base_path=None, layer_name=None)`
+
+用途:
+
+SQLite動的モデルからスキーマを判定し、対応するテーブルへ1行INSERTする。
+
+入力:
+
+| 項目 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `model` | SQLite動的モデルのインスタンス | はい | `dl.sqlite_models.<schema_key>`で得たクラスのインスタンス |
+| `base_path` | `pathlib.Path \| None` | いいえ | DB保存先ディレクトリ。最優先 |
+| `layer_name` | `str \| None` | いいえ | flat/customレイヤー名。`base_path`未指定時に使用 |
+
+出力・保存可視性:
+
+`save_async_sqlite`と同じ`SaveHandle`、DBファイルの結果パス、およびcommit後の読み取り可能時点。
+保存先の優先順位と列値の扱いも同じとする。
+
+## 外部プロジェクトからのSQLite直接読み取り
+
+- providerへの入力は利用側のYAML定義と行データ、出力は選択した保存先のDBとcommit済みの行。
+- 直接読み取りconsumerへの入力はDBファイルとそのDBを定義する利用側YAML、
+  出力はconsumer自身のSQLite接続で読み取った行。
+- `database`と`table`、カラム名・型・必須性・既定値・制約は動的な利用側YAMLに依存する。
+  本パッケージに固定のDB名・テーブル定義はない。テーブルカラム詳細は各利用側YAMLを契約とする。
+- データ辞書の位置づけは[データ辞書](../database/data-dictionary.md)を参照する。
+  仕様中の設定例は固定スキーマではない。
+- 同じ保存先ディレクトリと`database`を共有する複数スキーマは同じDBの別テーブルとなる。
+  同じファイル名でも保存先が異なれば別DBとなる。
+- `json`はSQLiteの`TEXT`にJSON文字列で保存する。画像パスは`text`の文字列として保存する。
+- 要求登録やキュー待機の段階ではなく、成功結果が得られるcommit後に外部から読み取れる。
+- 複数テーブルへの保存は別々の要求として順次処理する。各ハンドルと結果は独立し、
+  一括トランザクションではないため、片方だけ成功しうる。batch/atomic APIは提供しない。
+- 本ライブラリが今回提供するSQLite操作はINSERTのみ。直接読み取りはconsumer側で行う。
 
 ## Strategy登録
 
