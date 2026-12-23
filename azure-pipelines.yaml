@@ -2,10 +2,14 @@ trigger:
   branches:
     include:
       - main
-      - feature/dev1
+  tags:
+    include:
+      - v*
 
-variables:
-  pythonVersions: '3.10 3.11 3.12'
+pr:
+  branches:
+    include:
+      - main
 
 stages:
 
@@ -16,78 +20,175 @@ stages:
     displayName: 'Build async-data-layer wheels'
     jobs:
 
-      # ----------------------------------------------------------
-      # Windows
-      # ----------------------------------------------------------
-      - job: BuildWindows
-        displayName: 'Build Windows wheels'
-        pool:
-          vmImage: 'windows-latest'
+      - job: BuildWheel
+        displayName: 'Build and test binary wheel'
         strategy:
           matrix:
-            Python310:
+            windows_py310:
+              imageName: 'windows-latest'
+              osName: 'windows'
               pythonVersion: '3.10'
-            Python311:
+            windows_py311:
+              imageName: 'windows-latest'
+              osName: 'windows'
               pythonVersion: '3.11'
-            Python312:
+            windows_py312:
+              imageName: 'windows-latest'
+              osName: 'windows'
               pythonVersion: '3.12'
+            linux_py310:
+              imageName: 'ubuntu-22.04'
+              osName: 'linux'
+              pythonVersion: '3.10'
+            linux_py311:
+              imageName: 'ubuntu-22.04'
+              osName: 'linux'
+              pythonVersion: '3.11'
+            linux_py312:
+              imageName: 'ubuntu-22.04'
+              osName: 'linux'
+              pythonVersion: '3.12'
+        pool:
+          vmImage: '$(imageName)'
         steps:
           - task: UsePythonVersion@0
             inputs:
               versionSpec: '$(pythonVersion)'
-            displayName: 'Use Python $(pythonVersion)'
+              architecture: 'x64'
+            displayName: 'Use Python $(pythonVersion) x64'
 
-          - script: |
-              python -m pip install --upgrade pip
-              python -m pip install uv "setuptools>=70.1" wheel Cython
-            displayName: 'Install build dependencies'
+          - script: python -m pip install --upgrade pip uv packaging pytest PyYAML "numpy<2" "opencv-python-headless<4.12" Pillow pandas open3d
+            displayName: 'Install build tools and source test dependencies'
 
-          - script: |
-              uv run --no-project --with "setuptools>=70.1" --with wheel --with Cython python build_wheel.py ^
-                --target async-data-layer ^
-                --mode binary ^
-                --python-versions $(pythonVersion) ^
-                --clean-dist-before
-            displayName: 'Build Windows binary wheel'
+          - script: python -c "import PIL.Image, pandas, cv2, open3d"
+            displayName: 'Check optional source test dependencies'
 
-          - publish: dist/async-data-layer/binary
-            artifact: async-data-layer-windows-py$(pythonVersion)
-            displayName: 'Publish Windows wheel artifact'
+          - script: python -c "import os, pathlib, async_data_layer; assert pathlib.Path(async_data_layer.__file__).resolve().is_relative_to(pathlib.Path(os.environ['BUILD_SOURCESDIRECTORY']).resolve() / 'src')"
+            displayName: 'Verify source import'
+            env:
+              PYTHONPATH: '$(Build.SourcesDirectory)/src'
 
-      - job: BuildLinux
-        displayName: 'Build Linux wheels'
-        pool:
-          vmImage: 'ubuntu-22.04'
-        strategy:
-          matrix:
-            Python310:
-              pythonVersion: '3.10'
-            Python311:
-              pythonVersion: '3.11'
-            Python312:
-              pythonVersion: '3.12'
-        steps:
-          - task: UsePythonVersion@0
+          - script: python -m pytest tests -p no:cacheprovider
+            displayName: 'Run all source tests'
+            env:
+              PYTHONPATH: '$(Build.SourcesDirectory)/src'
+
+          - script: uv run --no-project --python $(pythonVersion) --with "setuptools>=70.1" --with wheel --with Cython python build_wheel.py --target async-data-layer --mode binary --python-versions $(pythonVersion) --clean-dist-before
+            displayName: 'Build binary wheel'
+
+          - task: PythonScript@0
+            displayName: 'Verify wheel and test its installation'
             inputs:
-              versionSpec: '$(pythonVersion)'
-            displayName: 'Use Python $(pythonVersion)'
+              scriptSource: 'inline'
+              workingDirectory: '$(Build.SourcesDirectory)'
+              script: |
+                import email.parser
+                import os
+                import shutil
+                import subprocess
+                import sys
+                import tempfile
+                import venv
+                import zipfile
+                from pathlib import Path
 
-          - script: |
-              python -m pip install --upgrade pip
-              python -m pip install uv "setuptools>=70.1" wheel Cython
-            displayName: 'Install build dependencies'
+                from packaging.requirements import Requirement
+                from packaging.tags import sys_tags
+                from packaging.utils import canonicalize_name, parse_wheel_filename
 
-          - script: |
-              uv run --no-project --with "setuptools>=70.1" --with wheel --with Cython python build_wheel.py \
-                --target async-data-layer \
-                --mode binary \
-                --python-versions $(pythonVersion) \
-                --clean-dist-before
-            displayName: 'Build Linux binary wheel'
+                sys.path.insert(0, str(Path.cwd()))
+                from build_profiles import BUILD_PROFILES
+
+                profile = BUILD_PROFILES["async-data-layer"]
+                wheels = sorted(Path("dist/async-data-layer/binary").glob("*.whl"))
+                if len(wheels) != 1:
+                    raise SystemExit(f"Expected one wheel, found: {wheels}")
+                wheel = wheels[0].resolve()
+                name, version, _, tags = parse_wheel_filename(wheel.name)
+                expected_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+                if (name != canonicalize_name(profile.lib_name) or str(version) != profile.version
+                        or not any(tag.interpreter == expected_tag and tag.abi == expected_tag
+                                   for tag in tags & set(sys_tags()))):
+                    raise SystemExit(f"Unexpected wheel name, version or platform/Python tags: {wheel.name}")
+
+                with zipfile.ZipFile(wheel) as archive:
+                    names = archive.namelist()
+                    top_levels = {n.split("/")[0] for n in names}
+                    dist_infos = {n for n in top_levels if n.endswith(".dist-info")}
+                    if len(dist_infos) != 1 or top_levels - dist_infos != {profile.package_name}:
+                        raise SystemExit(f"Unexpected wheel top-level contents: {sorted(top_levels)}")
+                    metadata = email.parser.Parser().parsestr(
+                        archive.read(f"{next(iter(dist_infos))}/METADATA").decode("utf-8")
+                    )
+
+                files = set(names)
+                root = profile.package_name + "/"
+                required = {root + "__init__.py", root + "__init__.pyi", root + "py.typed"}
+                required.update(root + p.relative_to(profile.source_root).as_posix()
+                                for p in profile.source_root.rglob("*.pyi"))
+                missing = required - files
+                if missing:
+                    raise SystemExit(f"Missing package or type information: {sorted(missing)}")
+                allowed_sources = {root + "__init__.py"}
+                for spec in profile.module_specs:
+                    module = root + spec.module_name.replace(".", "/")
+                    if spec.compile_to_extension:
+                        suffix = ".pyd" if os.name == "nt" else ".so"
+                        if not any(n.startswith(module + ".") and n.endswith(suffix) for n in files):
+                            raise SystemExit(f"Missing extension module: {spec.module_name}")
+                    else:
+                        source = root + spec.source_file.replace("\\", "/")
+                        allowed_sources.add(source)
+                        if source not in files:
+                            raise SystemExit(f"Missing Python module: {source}")
+                unexpected_sources = {n for n in files if n.startswith(root) and n.endswith(".py")} - allowed_sources
+                if unexpected_sources:
+                    raise SystemExit(f"Unexpected Python sources: {sorted(unexpected_sources)}")
+                requirements = [Requirement(r) for r in metadata.get_all("Requires-Dist", [])]
+                mandatory = [r for r in requirements if r.marker is None or r.marker.evaluate({"extra": ""})]
+                if len(mandatory) != 1 or canonicalize_name(mandatory[0].name) != "pyyaml":
+                    raise SystemExit(f"Unexpected mandatory dependencies: {mandatory}")
+
+                source = Path.cwd()
+                env = os.environ.copy()
+                for key in ("PYTHONPATH", "PYTHONHOME", "MYPYPATH", "VIRTUAL_ENV"):
+                    env.pop(key, None)
+                with tempfile.TemporaryDirectory() as temporary:
+                    work = Path(temporary)
+                    venv.create(work / "env", with_pip=True)
+                    python = work / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+                    def run(*args):
+                        subprocess.run([str(python), "-I", *map(str, args)], cwd=work, env=env, check=True)
+
+                    run("-m", "pip", "install", wheel, "mypy")
+                    run("-m", "pip", "check")
+                    run("-c", (
+                        "import pathlib, sys, async_data_layer as p; "
+                        "assert pathlib.Path(sys.prefix).resolve() in pathlib.Path(p.__file__).resolve().parents; "
+                        "from async_data_layer import BaseLogModel, DataLayer, DataManagerConfig, "
+                        "DirectoryConfig, LogBuilder, LogContext, ModelNamespace, SaveHandle, SaveResult, "
+                        "SaveStrategy, SchemaConfig, StrategyDispatcher, generate_stub, "
+                        "generate_stub_from_schemas, sanitize_file_name"
+                    ))
+                    check = work / "type_check.py"
+                    check.write_text(
+                        "from async_data_layer import DataLayer, SaveHandle, SaveResult\n"
+                        "def use(layer: DataLayer) -> SaveResult:\n"
+                        "    handle: SaveHandle = layer.save_async_sqlite('schema', {'value': 1})\n"
+                        "    return handle.wait()\n", encoding="utf-8"
+                    )
+                    run("-m", "mypy", "--strict", "--no-incremental", "--config-file", os.devnull, check)
+                    run("-m", "pip", "install", "pytest", "numpy<2", "opencv-python-headless<4.12")
+                    shutil.copytree(source / "test", work / "test",
+                                    ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+                    shutil.copytree(source / "examples", work / "examples",
+                                    ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+                    run("-m", "pytest", work / "test", "--import-mode=importlib", "-p", "no:cacheprovider")
 
           - publish: dist/async-data-layer/binary
-            artifact: async-data-layer-linux-py$(pythonVersion)
-            displayName: 'Publish Linux wheel artifact'
+            artifact: async-data-layer-$(osName)-py$(pythonVersion)
+            displayName: 'Publish wheel artifact'
 
   # ============================================================
   # 2. Generate API reference from .pyi
@@ -255,7 +356,7 @@ stages:
     dependsOn:
       - Build
       - GenerateApiReference
-    condition: succeeded()
+    condition: and(succeeded(), startsWith(variables['Build.SourceBranch'], 'refs/tags/v'))
     jobs:
       - job: PublishApiReferencePackage
         displayName: 'Publish API reference package'
@@ -298,12 +399,12 @@ stages:
     dependsOn:
       - Build
       - GenerateApiReference
-    condition: succeeded()
+    condition: and(succeeded(), startsWith(variables['Build.SourceBranch'], 'refs/tags/v'))
     jobs:
       - job: PublishWheelPackages
         displayName: 'Publish wheels to agkaia-shared-packages'
         pool:
-          vmImage: 'windows-latest'
+          vmImage: 'ubuntu-22.04'
         steps:
           - download: current
             artifact: async-data-layer-windows-py3.10
@@ -323,39 +424,14 @@ stages:
               artifactFeed: 'AGRI_SYSTEM/agkaia-shared-packages'
             displayName: 'Authenticate Azure Artifacts'
 
-          - script: |
-              python -m pip install --upgrade pip
-              python -m pip install twine
-            displayName: 'Install twine'
-
-          - script: |
-              python -m twine upload ^
-                -r agkaia-shared-packages ^
-                --config-file "$(PYPIRC_PATH)" ^
-                "$(Pipeline.Workspace)\async-data-layer-windows-py3.10\*.whl"
-
-              python -m twine upload ^
-                -r agkaia-shared-packages ^
-                --config-file "$(PYPIRC_PATH)" ^
-                "$(Pipeline.Workspace)\async-data-layer-windows-py3.11\*.whl"
-
-              python -m twine upload ^
-                -r agkaia-shared-packages ^
-                --config-file "$(PYPIRC_PATH)" ^
-                "$(Pipeline.Workspace)\async-data-layer-windows-py3.12\*.whl"
-
-              python -m twine upload ^
-                -r agkaia-shared-packages ^
-                --config-file "$(PYPIRC_PATH)" ^
-                "$(Pipeline.Workspace)\async-data-layer-linux-py3.10\*.whl"
-
-              python -m twine upload ^
-                -r agkaia-shared-packages ^
-                --config-file "$(PYPIRC_PATH)" ^
-                "$(Pipeline.Workspace)\async-data-layer-linux-py3.11\*.whl"
-
-              python -m twine upload ^
-                -r agkaia-shared-packages ^
-                --config-file "$(PYPIRC_PATH)" ^
-                "$(Pipeline.Workspace)\async-data-layer-linux-py3.12\*.whl"
+          - bash: |
+              set -euo pipefail
+              python -m pip install --upgrade pip twine
+              shopt -s nullglob
+              wheels=("$(Pipeline.Workspace)"/async-data-layer-{windows,linux}-py3.{10,11,12}/*.whl)
+              if [ "${#wheels[@]}" -ne 6 ]; then
+                echo "Expected six wheels, found ${#wheels[@]}."
+                exit 1
+              fi
+              python -m twine upload -r agkaia-shared-packages --config-file "$(PYPIRC_PATH)" "${wheels[@]}"
             displayName: 'Publish wheels'

@@ -142,26 +142,27 @@ Azure Pipelines の API reference 公開処理は wheel ファイル名からバ
    ```powershell
    python .\build_wheel.py --target my-library --mode both --python-versions 3.10 --clean-dist-before
    ```
-
-5. [`azure-pipelines.yaml`](../azure-pipelines.yaml) に自動ビルドを追加する場合、Windows / Linux の各 job で `--target`、成果物の publish パス、artifact 名を新しい対象に合わせる。Python バージョンを追加する場合は `variables.pythonVersions` および各 job の matrix も更新する。
+5. [`azure-pipelines.yaml`](../azure-pipelines.yaml) に自動ビルドを追加する場合、`--target`、成果物の publish パス、artifact 名を新しい対象に合わせる。Python バージョンを追加する場合は matrix も更新する。
 6. API reference も自動公開する場合は、同 YAML の `GenerateApiReference` と `PublishApiReference` にある `async-data-layer` 固有の wheel 検索、パッケージ名、artifact 名、公開先を新しいライブラリに合わせる。wheel の CI ビルドだけなら、この API reference 段階は変更不要。
 
 `build_wheel.py` は `BUILD_PROFILES` から対象を選び、同じ処理でビルドするため、プロファイル追加だけなら通常変更不要です。新しいビルド方式や共通 CLI 動作が必要な場合に限り、同ファイルの `parse_args`、子ビルドコマンド生成、およびビルド処理を変更します。
 
 ## 5. CI と配布について
 
-[`azure-pipelines.yaml`](../azure-pipelines.yaml) は現在、Windows / Linux の Python 3.10 / 3.11 / 3.12 で binary wheel をビルドし、Azure Pipelines artifact として公開します。wheel を PyPI 等へアップロードする処理とは別です。
+[`azure-pipelines.yaml`](../azure-pipelines.yaml) の CI と公開条件は次のとおりです。
 
-API reference の段階では `async-data-layer` の wheel から `.pyi` を取り出し、`async-data-layer-api-reference` として Azure Artifacts に公開します。ライブラリや公開先を追加する場合は、該当する artifact 名・feed 設定も確認してください。
+- `main` への push、`main` 宛て PR、`v*` タグで CI を起動する。
+- Windows / Linux × Python 3.10 / 3.11 / 3.12 の各組で、ソース向け `tests/` の全テストを実行し、対応する binary wheel を各1件作成する。各組でインストール済み wheel 向け `test/` の全テストも実行する。
+- 各 wheel について、個数、OS・Python に対応するタグ、パッケージ構成、型情報、拡張モジュール、必須依存を確認する。配布対象と拡張化の指定は [`build_profiles.py`](../build_profiles.py)、公開 API は[公開API契約](contracts/data-layer-api.md)に従う。意図的に同梱する Python ソースを許可する。
+- 各組でクリーンな仮想環境に wheel をインストールし、ソースツリーではなくインストール済み wheel の公開 API の import と mypy 型検査を確認する。
+- wheel と既存の API reference（wheel の `.pyi` から生成する型スタブと API インデックス）を Azure Pipelines の成果物として保存する。
+- Azure Artifacts の既存公開先を維持する。wheel は `AGRI_SYSTEM/agkaia-shared-packages`、API reference は `AGRI_SYSTEM/agkaia-shared-api-reference` の `async-data-layer-api-reference` に公開する。これらへの公開は、`v*` タグの CI が成功した場合のみ行う。
 
 ## 6. ビルド後の確認
 
-1. 指定した pure / binary wheel がそれぞれの出力先にあることを確認する。
-2. wheel のファイル名のバージョン、Python / ABI / OS タグが想定どおりであることを確認する。
-3. 対応環境のクリーンな仮想環境に wheel をインストールし、公開 API の import と代表的な処理を確認する。
-4. 既存テストを実行する。
+CI の受け入れ条件は、6組すべてで上記の各テストと確認が成功し、各組1件の binary wheel と API reference がパイプライン成果物として保存されることです。検査・テスト・ビルドに失敗した場合は CI を失敗とし、Azure Artifacts に公開しません。`main` の push / PR では公開せず、成功した `v*` タグでのみ既存公開先に公開します。
 
-binary wheel はビルドした Python / OS に合わせて確認します。pure wheel も、配布対象とする最小 Python バージョンを含めて確認してください。
+pure wheel を手動でビルドする場合も、配布対象とする最小 Python バージョンを含めて内容と動作を確認してください。
 
 SQLiteの配布確認には、インストール済みwheelを読み込んで辞書・動的モデルの保存とDB読取りを確認する
 [`test/test_packaged_sqlite.py`](../test/test_packaged_sqlite.py)を使用できます。

@@ -227,9 +227,14 @@ def test_missing_opencv_error_is_logged_without_install_guidance(
 
 def test_optional_open3d_strategy(tmp_path):
     open3d = pytest.importorskip("open3d")
+    points = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    point_cloud = open3d.geometry.PointCloud()
+    point_cloud.points = open3d.utility.Vector3dVector(points)
     layer = make_layer(tmp_path)
-    handle = layer.save_async("task", open3d.geometry.PointCloud(), ".ply", "pointcloud")
+    handle = layer.save_async("task", point_cloud, ".ply", "pointcloud")
     result = handle.wait(timeout=2)
     assert result.succeeded
     assert handle.path.exists()
+    saved = open3d.io.read_point_cloud(str(handle.path))
+    np.testing.assert_allclose(np.asarray(saved.points), points)
     layer.shutdown()
